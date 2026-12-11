@@ -1,6 +1,6 @@
 # Vaelpak Suite
 
-A suite of ComfyUI extensions that improve my quality of life. 
+A suite of ComfyUI nodes and extensions that improve my quality of life.
 
 ## Link Customizer
 
@@ -29,6 +29,16 @@ The editor has two directions: **From output** lists nodes that accept the selec
 - If a node class is missing, its row is marked with **⚠** and kept when you save; reinstall the pack to restore it. Use **Remove missing** to clean it up.
 
 Your lists are stored in `user/default/link-release-customizer.json`. Copy that file to back them up or move them to another install.
+
+## Load Image Advanced
+
+Add a **Load Image (Advanced)** node from the **Vaelpak/image** category. It loads images from the input folder with a folder browser, preview, and optional crop and padding.
+
+- Click the **Image** dropdown to browse root files, subfolders, and image files. Double-click a file to select it, or use the arrow buttons to cycle through the current folder.
+- **Upload** saves an image into the current folder. Right-click a folder or file to upload into that location.
+- Paste an image while the node is selected to save it under `Pasted/`.
+- **Crop** and **Pad** are off by default. Enable either one to show its controls and update the live preview.
+- Outputs: `image`, `mask`, `filename`, `width`, and `height`.
 
 ## Install
 

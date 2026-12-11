@@ -1,7 +1,7 @@
 [project]
 name = "vaelpak-suite"
-version = "1.0.0"
-description = "Vaelpak Suite: a collection of ComfyUI extensions, starting with Link Customizer."
+version = "1.1.0"
+description = "Vaelpak Suite: ComfyUI extensions for node suggestions and advanced image loading."
 license = { file = "LICENSE.txt" }
 requires-python = ">=3.9"
 dependencies = []
