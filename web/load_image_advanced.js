@@ -1216,7 +1216,7 @@ function openDropdown(node, event) {
     );
   }
 
-  function highlightInPane(paneNum, index) {
+  function highlightInPane(paneNum, index, expandFolders = false) {
     const list = getPaneList(paneNum);
     const items = getPaneItems(paneNum);
     if (!items.length) return;
@@ -1258,6 +1258,13 @@ function openDropdown(node, event) {
       // pane2 = folders only → no preview
       updateDropdownPreview("", "");
     }
+
+    if (expandFolders) {
+      const isFolder =
+        paneNum === 2 ||
+        (paneNum === 1 && pane1._allItems?.find(i => i.name === name)?.type === "folder");
+      if (isFolder) el.click();
+    }
   }
 
   function activateItem(paneNum, index) {
@@ -1280,6 +1287,9 @@ function openDropdown(node, event) {
   dropdown.addEventListener("keydown", (e) => {
     const items = getPaneItems(kb.pane);
     if (!items.length) return;
+
+    // Keep the picker's keys away from ComfyUI's global shortcuts.
+    e.stopPropagation();
 
     // Alphanumeric → route to filter
     const isAlphaNumeric = (e.key.length === 1 && /[a-zA-Z0-9]/.test(e.key));
@@ -1304,11 +1314,11 @@ function openDropdown(node, event) {
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      highlightInPane(kb.pane, kb.index + 1);
+      highlightInPane(kb.pane, kb.index + 1, true);
     }
     else if (e.key === "ArrowUp") {
       e.preventDefault();
-      highlightInPane(kb.pane, kb.index - 1);
+      highlightInPane(kb.pane, kb.index - 1, true);
     }
 
     else if (e.key === "ArrowRight") {
@@ -1459,7 +1469,7 @@ function openDropdown(node, event) {
       const items = getPaneItems(kb.pane);
       if (!items.length) return;
       kb.index = 0;
-      highlightInPane(kb.pane, kb.index);
+      highlightInPane(kb.pane, kb.index, true);
     }
 
     else if (e.key === "End") {
@@ -1467,7 +1477,7 @@ function openDropdown(node, event) {
       const items = getPaneItems(kb.pane);
       if (!items.length) return;
       kb.index = items.length - 1;
-      highlightInPane(kb.pane, kb.index);
+      highlightInPane(kb.pane, kb.index, true);
     }
 
     else if (e.key === "PageUp") {
@@ -1475,7 +1485,7 @@ function openDropdown(node, event) {
       const items = getPaneItems(kb.pane);
       if (!items.length) return;
       kb.index = Math.max(0, kb.index - 10);
-      highlightInPane(kb.pane, kb.index);
+      highlightInPane(kb.pane, kb.index, true);
     }
 
     else if (e.key === "PageDown") {
@@ -1483,7 +1493,7 @@ function openDropdown(node, event) {
       const items = getPaneItems(kb.pane);
       if (!items.length) return;
       kb.index = Math.min(items.length - 1, kb.index + 10);
-      highlightInPane(kb.pane, kb.index);
+      highlightInPane(kb.pane, kb.index, true);
     }
 
   });
@@ -1739,10 +1749,11 @@ function openDropdown(node, event) {
       return;
     }
 
+    const parent = state.selectedFolder1;
     const data = await fetchJSON(
-      `/lia/folders_child?parent=${encodeURIComponent(state.selectedFolder1)}`
+      `/lia/folders_child?parent=${encodeURIComponent(parent)}`
     );
-    if (!data) return;
+    if (!data || state.selectedFolder1 !== parent) return;
 
     const folders = (data.folders || []).sort(naturalSort);
 
@@ -1817,6 +1828,11 @@ function openDropdown(node, event) {
 
     const data = await fetchJSON(`/lia/files?folder=${encodeURIComponent(relFolder)}`);
     if (!data) return;
+
+    const currentFolder = state.selectedFolder1 && state.selectedFolder2
+      ? `${state.selectedFolder1}/${state.selectedFolder2}`
+      : state.selectedFolder1;
+    if (currentFolder !== relFolder) return;
 
     const files = (data.files || []).sort(naturalSort);
     if (!files.length) return;
