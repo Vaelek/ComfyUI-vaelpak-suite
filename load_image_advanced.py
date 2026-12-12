@@ -191,7 +191,7 @@ class LoadImageAdvanced:
                 "selected_path": ("STRING", {"default": "", "multiline": False}),
             },
             "optional": {
-                "enable_pad_crop": ("BOOLEAN", {"default": False, "interactive": True}),
+                "enable_pad_crop": ("BOOLEAN", {"default": False, "interactive": True, "display_name": "pad / crop"}),
                 "left": ("INT", {"default": 0, "min": -100000, "max": 100000}),
                 "right": ("INT", {"default": 0, "min": -100000, "max": 100000}),
                 "top": ("INT", {"default": 0, "min": -100000, "max": 100000}),
