@@ -1,6 +1,5 @@
+import hashlib
 import os
-import io
-import logging
 from typing import List, Tuple
 
 import numpy as np
@@ -11,7 +10,7 @@ from aiohttp import web
 import folder_paths
 from server import PromptServer
 
-logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _sorted_ci(items: List[str]) -> List[str]:
@@ -43,8 +42,7 @@ def list_level1_folders_and_root_files(base_path: str) -> Tuple[List[str], List[
         return [], []
 
     folders: List[str] = []
-    root_files: List[str] = []
-    valid_ext = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"}
+    files: List[str] = []
 
     for name in os.listdir(base_path):
         if name.startswith("."):
@@ -53,10 +51,9 @@ def list_level1_folders_and_root_files(base_path: str) -> Tuple[List[str], List[
         if os.path.isdir(full):
             folders.append(name)
         elif os.path.isfile(full):
-            ext = os.path.splitext(name.lower())[1]
-            if ext in valid_ext:
-                root_files.append(name)
+            files.append(name)
 
+    root_files = folder_paths.filter_files_content_types(files, ["image"])
     return _sorted_ci(folders), _sorted_ci(root_files)
 
 
@@ -77,18 +74,17 @@ def list_child_folders(base_path: str, parent: str) -> List[str]:
 
 
 def list_files_in_folder(base_path: str, rel_folder: str) -> List[str]:
-    valid_ext = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"}
     folder_path = os.path.join(base_path, rel_folder) if rel_folder else base_path
     if not os.path.exists(folder_path):
         return []
     files: List[str] = []
     for name in os.listdir(folder_path):
+        if name.startswith("."):
+            continue
         full = os.path.join(folder_path, name)
         if os.path.isfile(full):
-            ext = os.path.splitext(name.lower())[1]
-            if ext in valid_ext:
-                files.append(name)
-    return _sorted_ci(files)
+            files.append(name)
+    return _sorted_ci(folder_paths.filter_files_content_types(files, ["image"]))
 
 
 def process_image(
@@ -176,7 +172,7 @@ def process_image(
         if load_mask and mask_array is not None:
             mask_tensor = torch.from_numpy(mask_array.astype(np.float32) / 255.0).unsqueeze(0)
         else:
-            mask_tensor = torch.ones((1, h, w), dtype=torch.float32)
+            mask_tensor = torch.zeros((1, h, w), dtype=torch.float32)
 
         return image_tensor, mask_tensor, w, h
 
@@ -191,12 +187,41 @@ class LoadImageAdvanced:
                 "selected_path": ("STRING", {"default": "", "multiline": False}),
             },
             "optional": {
-                "enable_pad_crop": ("BOOLEAN", {"default": False, "interactive": True, "display_name": "pad / crop"}),
-                "left": ("INT", {"default": 0, "min": -100000, "max": 100000}),
-                "right": ("INT", {"default": 0, "min": -100000, "max": 100000}),
-                "top": ("INT", {"default": 0, "min": -100000, "max": 100000}),
-                "bottom": ("INT", {"default": 0, "min": -100000, "max": 100000}),
-                "pad_color": ("STRING", {"default": "#808080", "multiline": False}),
+                "enable_pad_crop": ("BOOLEAN", {
+                    "default": False,
+                    "interactive": True,
+                    "display_name": "pad / crop",
+                    "tooltip": "Enable signed edge adjustments: positive values pad, negative values crop.",
+                }),
+                "left": ("INT", {
+                    "default": 0,
+                    "min": -100000,
+                    "max": 100000,
+                    "tooltip": "Positive pads the left edge; negative crops it.",
+                }),
+                "right": ("INT", {
+                    "default": 0,
+                    "min": -100000,
+                    "max": 100000,
+                    "tooltip": "Positive pads the right edge; negative crops it.",
+                }),
+                "top": ("INT", {
+                    "default": 0,
+                    "min": -100000,
+                    "max": 100000,
+                    "tooltip": "Positive pads the top edge; negative crops it.",
+                }),
+                "bottom": ("INT", {
+                    "default": 0,
+                    "min": -100000,
+                    "max": 100000,
+                    "tooltip": "Positive pads the bottom edge; negative crops it.",
+                }),
+                "pad_color": ("STRING", {
+                    "default": "#808080",
+                    "multiline": False,
+                    "tooltip": "Fill color for padded edges.",
+                }),
             }
         }
 
@@ -204,6 +229,21 @@ class LoadImageAdvanced:
     RETURN_NAMES = ("image", "mask", "filename", "width", "height")
     FUNCTION = "load"
     CATEGORY = "Vaelpak/image"
+
+    @classmethod
+    def IS_CHANGED(cls, selected_path, **kwargs):
+        try:
+            full_path = _input_path(selected_path)
+        except ValueError:
+            return selected_path
+        if not os.path.isfile(full_path):
+            return selected_path
+
+        digest = hashlib.sha256()
+        with open(full_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
 
     def load(
@@ -294,52 +334,34 @@ async def lia_files(request):
     return web.json_response({"files": files})
 
 
-@PromptServer.instance.routes.get("/lia/thumb")
-async def lia_thumb(request):
-    folder = request.query.get("folder", "")
-    filename = request.query.get("file", "")
-
-    try:
-        full_path = _input_path(folder, filename)
-    except ValueError:
-        return web.Response(status=400)
-
-    if not os.path.exists(full_path):
-        return web.Response(status=404)
-
-    try:
-        img = Image.open(full_path)
-        img = ImageOps.exif_transpose(img)
-        img.thumbnail((256, 256), Image.LANCZOS)
-
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        buf.seek(0)
-        return web.Response(body=buf.read(), content_type="image/png")
-    except Exception as e:
-        logger.error(f"LIA thumb error: {e}")
-        return web.Response(status=500)
-
-
 @PromptServer.instance.routes.post("/lia/upload")
 async def upload(request):
     reader = await request.multipart()
 
-    # Read file
     field = await reader.next()
-    assert field.name == "image"
-    file_data = await field.read()
+    if field is None or field.name != "image":
+        return web.json_response({"error": "Missing image"}, status=400)
 
-    # Optional filename
+    file_data = bytearray()
+    while True:
+        chunk = await field.read_chunk(1024 * 1024)
+        if not chunk:
+            break
+        file_data.extend(chunk)
+        if len(file_data) > MAX_UPLOAD_BYTES:
+            return web.json_response({"error": "Image exceeds 50 MB"}, status=413)
+
     filename = field.filename
 
-    # Optional subfolder
     subfolder = ""
     async for part in reader:
         if part.name == "subfolder":
             subfolder = (await part.text()).strip()
         elif part.name == "filename":
             filename = (await part.text()).strip()
+
+    if not filename:
+        return web.json_response({"error": "Missing filename"}, status=400)
 
     try:
         full_path = _input_path(subfolder, filename)

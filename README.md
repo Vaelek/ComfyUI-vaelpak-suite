@@ -35,7 +35,7 @@ Your lists are stored in `user/default/link-release-customizer.json`. Copy that 
 Add a **Load Image (Advanced)** node from the **Vaelpak/image** category. It loads images from the input folder with a folder browser, preview, and optional crop and padding.
 
 - Click the **Image** dropdown to browse root files, subfolders, and image files. Arrow keys move through the list and preview folders; **Right** enters a folder, and **Enter** or a double-click selects a file.
-- **Upload** saves an image into the current folder. Right-click a folder or file to upload into that location.
+- **Upload** saves an image into the current folder (up to 50 MB). Right-click a folder or file to upload into that location.
 - Paste an image while the node is selected to save it under `Pasted/`.
 - **Crop/Pad** is off by default. Enable it to show the four edge controls: positive values pad that edge, negative values crop it. `pad_color` fills the padded area.
 - Outputs: `image`, `mask`, `filename`, `width`, and `height`.

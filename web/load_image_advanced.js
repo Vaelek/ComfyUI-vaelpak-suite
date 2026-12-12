@@ -125,7 +125,29 @@ function splitPath(path) {
 }
 
 function getImagesPath(node) {
-  return node.images[0].subfolder ? `${node.images[0].subfolder}/${node.images[0].filename}` : node.images[0].filename;
+  const image = node.images?.[0];
+  if (!image) return "";
+  return image.subfolder ? `${image.subfolder}/${image.filename}` : image.filename;
+}
+
+function installClipspaceWatcher() {
+  const graph = app.graph;
+  if (!graph || graph._liaClipspaceWatcher) return;
+  graph._liaClipspaceWatcher = true;
+
+  const original = graph.setDirtyCanvas;
+  graph.setDirtyCanvas = function (...args) {
+    for (const node of Object.values(LIA_NODES)) {
+      if (!node.graph) continue;
+      const imagePath = getImagesPath(node);
+      if (!imagePath.startsWith("clipspace")) continue;
+      const selectedPath = node.widgets?.find(w => w.name === "selected_path")?.value;
+      if (selectedPath !== imagePath) {
+        applyPathToNode(node, imagePath);
+      }
+    }
+    return original.apply(this, args);
+  };
 }
 
 async function ensurePastedFolder() {
@@ -308,20 +330,9 @@ function observeSizeAndClamp(dropdown) {
 }
 
 function setFileName(node, filename) {
-  console.log(`Setting selected_path to: ${filename}`);
-  debugLog();
   node.widgets.find(w => w.name === "selected_path").value = filename;
   node.onImageChanged(filename);
   app.graph.setDirtyCanvas(true, true);
-}
-
-function getFileName(node) {
-  return node.widgets.find(w => w.name === "selected_path").value;
-}
-
-function debugLog() {
-  console.log("Called from:");
-  console.trace();
 }
 
 function hideBuiltinPreview(node) {
@@ -347,6 +358,18 @@ function hideBuiltinPreview(node) {
 /* -------------------------------------------------------
    Upload button logic
 ------------------------------------------------------- */
+async function reportUploadError(res) {
+  let message = `Upload failed (${res.status})`;
+  try {
+    const data = await res.json();
+    if (data?.error) message = data.error;
+  } catch (e) {
+    // keep the status message
+  }
+  console.error(message);
+  app.extensionManager?.toast?.error?.(message);
+}
+
 async function openUploadDialog(node) {
   const input = document.createElement("input");
   input.type = "file";
@@ -370,7 +393,7 @@ async function openUploadDialog(node) {
       });
 
       if (!res.ok) {
-        console.error("Upload failed", res.status);
+        await reportUploadError(res);
         return;
       }
 
@@ -426,7 +449,7 @@ function openUploadDialogToFolder(nodeId, folderPath) {
       });
 
       if (!res.ok) {
-        console.error("Upload failed", res.status);
+        await reportUploadError(res);
         return;
       }
 
@@ -556,6 +579,12 @@ app.registerExtension({
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
     const origOnAdded = nodeType.prototype.onAdded;
+    const origOnRemoved = nodeType.prototype.onRemoved;
+
+    nodeType.prototype.onRemoved = function () {
+      delete LIA_NODES[this.id];
+      if (origOnRemoved) origOnRemoved.apply(this, arguments);
+    };
 
     // -------------------------------------------------------
     // Toggle visibility of the signed pad/crop widgets
@@ -583,7 +612,6 @@ app.registerExtension({
 
 
     nodeType.prototype.onImageChanged = function (newPath) {
-      console.log("[LIA] onImageChanged called with newPath:", newPath);
       const pathObj = splitPath(newPath);
       this.images[0] = { filename: pathObj.filename, subfolder: pathObj.folder, type: "input" };
     }
@@ -597,6 +625,7 @@ app.registerExtension({
 
       const node = this;
       LIA_NODES[node.id] = node;
+      installClipspaceWatcher();
 
       hideBuiltinPreview(node);
       setTimeout(() => hideBuiltinPreview(node), 0);
@@ -612,23 +641,6 @@ app.registerExtension({
         selectedPathWidget.computeSize = () => [0, -4];
         selectedPathWidget.hidden = true;
       }
-
-      const original = app.graph.setDirtyCanvas;
-      app.graph.setDirtyCanvas = function (...args) {
-        const selectedPath = getFileName(node);
-        const imagePath = getImagesPath(node);
-
-        console.log(`Selected path: ${selectedPath}`);
-        console.log(`getImagesPath: ${imagePath}`);
-
-        if (selectedPath !== imagePath && imagePath.startsWith("clipspace")) {
-          console.log("Image mask detected for node id:", node.id);
-          applyPathToNode(node, imagePath);
-        }
-
-        console.log("Dirty Canvas");
-        return original.apply(this, args);
-      };
 
       // Only patch once
       if (!node._liaPatchedDraw) {
@@ -687,7 +699,7 @@ app.registerExtension({
       }
 
       node._liaTriggerPreview = function () {
-        // console.log("[LIA] _liaTriggerPreview fired on node id:", this.id);
+
         let base = node._originalImage || (node.imgs && node.imgs[0]);
         if (!base) return;
 
@@ -814,7 +826,7 @@ app.registerExtension({
         const { folder, filename } = info;
 
         // Update node state
-        console.log(`Calling showPreviewImage with: folder="${folder}", file="${filename}"`);
+
         node.showPreviewImage(folder, filename);
         setFileName(node, `${folder}/${filename}`);
 
@@ -1104,7 +1116,7 @@ app.registerExtension({
         const path = pathWidget?.value;
 
         if (!path) {
-          console.log("LIA restore: no path, skipping");
+
           return;
         }
 
@@ -1142,8 +1154,12 @@ app.registerExtension({
 ------------------------------------------------------- */
 function openDropdown(node, event) {
   if (!event || typeof event.clientX !== "number") {
-    console.warn("openDropdown called WITHOUT a real event", event);
-    console.trace();
+    const rect = app.canvas.canvas.getBoundingClientRect();
+    const ds = app.canvas.ds;
+    event = {
+      clientX: rect.left + (node.pos[0] + ds.offset[0]) * ds.scale,
+      clientY: rect.top + (node.pos[1] + ds.offset[1]) * ds.scale,
+    };
   }
 
   if (node._liaDropdown) {
@@ -1161,10 +1177,19 @@ function openDropdown(node, event) {
   dropdown.style.boxShadow = "0 2px 8px rgba(0,0,0,0.6)";
   dropdown.style.whiteSpace = "nowrap";
 
+  let userInteracted = false;
   dropdown.addEventListener(
     "pointerdown",
-    (e) => e.stopPropagation(),
+    (e) => {
+      userInteracted = true;
+      e.stopPropagation();
+    },
     true
+  );
+  dropdown.addEventListener(
+    "wheel",
+    () => { userInteracted = true; },
+    { capture: true, passive: true }
   );
 
   const container = document.createElement("div");
@@ -1285,6 +1310,7 @@ function openDropdown(node, event) {
 
 
   dropdown.addEventListener("keydown", (e) => {
+    userInteracted = true;
     const items = getPaneItems(kb.pane);
     if (!items.length) return;
 
@@ -1344,8 +1370,10 @@ function openDropdown(node, event) {
       const focusWhenReady = (paneNum) => {
         const list = getPaneList(paneNum);
         const paneObj = paneNum === 1 ? pane1 : paneNum === 2 ? pane2 : pane3;
+        const deadline = Date.now() + 2000;
 
         const wait = () => {
+          if (node._liaDropdown !== dropdown || Date.now() > deadline) return;
           if (paneObj.pane.style.display !== "none" && list.children.length) {
             kb.pane = paneNum;
             kb.index = -1;
@@ -1368,7 +1396,9 @@ function openDropdown(node, event) {
           // Folder click may either:
           // - show pane2 (subfolders), or
           // - skip straight to pane3 (files)
+          const deadline = Date.now() + 2000;
           const waitNext = () => {
+            if (node._liaDropdown !== dropdown || Date.now() > deadline) return;
             if (pane2.pane.style.display !== "none" && pane2.list.children.length) {
               focusWhenReady(2);
             } else if (pane3.pane.style.display !== "none" && pane3.list.children.length) {
@@ -1392,7 +1422,9 @@ function openDropdown(node, event) {
         if (isFolder) {
           el.click();
 
+          const deadline = Date.now() + 2000;
           const waitPane3 = () => {
+            if (node._liaDropdown !== dropdown || Date.now() > deadline) return;
             if (pane3.pane.style.display !== "none" && pane3.list.children.length) {
               focusWhenReady(3);
             } else {
@@ -1536,7 +1568,7 @@ function openDropdown(node, event) {
     previewPane.img.onload = () => {
       const w = previewPane.img.naturalWidth;
       const h = previewPane.img.naturalHeight;
-      previewPane.dims.textContent1 = `${w} × ${h} (${Math.round((w * h) / 1000000 * 100) / 100}Mp)`;
+      previewPane.dims.textContent = `${w} × ${h} (${Math.round((w * h) / 1000000 * 100) / 100}Mp)`;
     };
 
     previewPane.img.onerror = () => {
@@ -1548,7 +1580,7 @@ function openDropdown(node, event) {
 
 
   const updatePersistentPreview = (folder, file) => {
-    console.log(`Calling showPreviewImage with: folder="${folder}", file="${file}"`);
+
     node.showPreviewImage(folder, file);
   };
 
@@ -1839,7 +1871,8 @@ function openDropdown(node, event) {
 
     pane3.pane.style.display = "inline-block";
 
-    // Store full unfiltered list for filtering
+    // Store the current folder and full unfiltered list for filtering
+    pane3._relFolder = relFolder;
     pane3._allFiles = files;
 
     // Create filter bar if it doesn't exist yet
@@ -1864,7 +1897,7 @@ function openDropdown(node, event) {
         const filtered = pane3._allFiles.filter(f =>
           f.toLowerCase().includes(q)
         );
-        renderPane3List(filtered, relFolder);
+        renderPane3List(filtered, pane3._relFolder);
       });
 
       pane3.filter.addEventListener("focus", () => {
@@ -1961,8 +1994,11 @@ function openDropdown(node, event) {
 
   function autoSelectCurrentImage() {
     const path = node._liaImageWidget?.value;
-    console.log("Auto-selecting in dropdown based on current value:", path);
+
     if (!path) return;
+
+    const deadline = Date.now() + 2000;
+    const cancelled = () => userInteracted || node._liaDropdown !== dropdown || Date.now() > deadline;
 
     const parts = path.split("/").filter(Boolean);
     if (parts.length === 0) return;
@@ -1972,6 +2008,7 @@ function openDropdown(node, event) {
     const folder2 = parts[1] || "";
 
     const trySelect = () => {
+      if (cancelled()) return;
       if (!pane1._allItems || !pane1.list.children.length) {
         requestAnimationFrame(trySelect);
         return;
@@ -2014,6 +2051,7 @@ function openDropdown(node, event) {
          Select folder2 (if exists)
       ------------------------------------------------------- */
       const waitPane2 = () => {
+        if (cancelled()) return;
         if (!pane2.list.children.length && folder2) {
           requestAnimationFrame(waitPane2);
           return;
@@ -2038,6 +2076,7 @@ function openDropdown(node, event) {
            Select file in pane3
         ------------------------------------------------------- */
         const waitPane3 = () => {
+          if (cancelled()) return;
           if (!pane3.list.children.length) {
             requestAnimationFrame(waitPane3);
             return;
