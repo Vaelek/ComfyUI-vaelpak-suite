@@ -50,15 +50,10 @@ if (!LIA_ROOT) {
    Helpers for folder + path logic
 ------------------------------------------------------- */
 function currentFolder(node) {
-  const path = node.properties?.selected_path || "";
+  const path = node.widgets?.find(w => w.name === "selected_path")?.value || "";
   const parts = path.split("/");
   parts.pop(); // remove filename
   return parts.join("/") || "";
-}
-
-function buildSelectedPath(node, filename) {
-  const folder = currentFolder(node);
-  return folder ? `${folder}/${filename}` : filename;
 }
 
 async function loadFolderFileList(node) {
@@ -189,7 +184,7 @@ function applyPathToNode(node, fullPath) {
   // Combo widget
   if (node._liaImageWidget) {
     node._liaImageWidget.value = fullPath;
-    node._liaImageWidget.options.values = [fullPath];
+    node._liaImageWidget.options.values = [filename];
   }
 
   // Visible preview
@@ -1009,9 +1004,11 @@ app.registerExtension({
         "",
         (value) => {
           if (value) {
-            const folder = currentFolder(node);
-            node.showPreviewImage(folder, value);
-            setFileName(node, buildSelectedPath(node, value));
+            const valueParts = String(value).split("/");
+            const filename = valueParts.pop();
+            const folder = valueParts.length ? valueParts.join("/") : currentFolder(node);
+            node.showPreviewImage(folder, filename);
+            setFileName(node, folder ? `${folder}/${filename}` : filename);
             node.setDirtyCanvas(true);
           }
         },
@@ -1082,12 +1079,18 @@ app.registerExtension({
         const list = this.options?.values;
         if (!list || list.length < 2) return true;
 
-        const idx = list.indexOf(this.value);
-        const next = (idx + 1) % list.length;
-        this.value = list[next];
+        const folder = currentFolder(node);
+        const currentName = String(this.value ?? "").split("/").pop();
+        let idx = list.indexOf(this.value);
+        if (idx === -1) idx = list.indexOf(currentName);
 
-        setFileName(node, buildSelectedPath(node, this.value));
-        node.showPreviewImage(currentFolder(node), this.value);
+        const next = idx === -1 ? 0 : (idx + 1) % list.length;
+        const nextName = String(list[next]).split("/").pop();
+        const nextPath = folder ? `${folder}/${nextName}` : nextName;
+
+        this.value = nextPath;
+        setFileName(node, nextPath);
+        node.showPreviewImage(folder, nextName);
         node.setDirtyCanvas(true);
 
         return true;
@@ -1097,12 +1100,18 @@ app.registerExtension({
         const list = this.options?.values;
         if (!list || list.length < 2) return true;
 
-        const idx = list.indexOf(this.value);
-        const prev = (idx - 1 + list.length) % list.length;
-        this.value = list[prev];
+        const folder = currentFolder(node);
+        const currentName = String(this.value ?? "").split("/").pop();
+        let idx = list.indexOf(this.value);
+        if (idx === -1) idx = list.indexOf(currentName);
 
-        setFileName(node, buildSelectedPath(node, this.value));
-        node.showPreviewImage(currentFolder(node), this.value);
+        const prev = idx === -1 ? list.length - 1 : (idx - 1 + list.length) % list.length;
+        const prevName = String(list[prev]).split("/").pop();
+        const prevPath = folder ? `${folder}/${prevName}` : prevName;
+
+        this.value = prevPath;
+        setFileName(node, prevPath);
+        node.showPreviewImage(folder, prevName);
         node.setDirtyCanvas(true);
 
         return true;
@@ -1129,7 +1138,7 @@ app.registerExtension({
 
         // Ensure the current value exists immediately
         if (!w.options.values || !w.options.values.includes(path)) {
-          w.options.values = [path];
+          w.options.values = [file];
         }
 
         node.showPreviewImage(folder, file);
