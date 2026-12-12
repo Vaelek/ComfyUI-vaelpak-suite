@@ -1238,8 +1238,8 @@ function openDropdown(node, event) {
       if (pane1._allItems) {
         const meta = pane1._allItems.find(i => i.name === name);
         if (meta && meta.type === "file") {
-          // root file preview
-          updateDropdownPreview("", name);
+          // Root file selection hides the folder panes and shows the preview.
+          el.click();
         } else {
           // folder → no preview
           updateDropdownPreview("", "");
