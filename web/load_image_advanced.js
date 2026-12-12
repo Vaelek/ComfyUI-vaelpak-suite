@@ -558,7 +558,7 @@ app.registerExtension({
     const origOnAdded = nodeType.prototype.onAdded;
 
     // -------------------------------------------------------
-    // Toggle visibility of backend-defined crop/pad widgets
+    // Toggle visibility of the signed pad/crop widgets
     // -------------------------------------------------------
     const origOnPropertyChanged = nodeType.prototype.onPropertyChanged;
     nodeType.prototype.onPropertyChanged = function (name, value) {
@@ -566,38 +566,16 @@ app.registerExtension({
         origOnPropertyChanged.apply(this, arguments);
       }
 
-      // Sync properties → widgets (loop‑proof)
-      if (name === "enable_crop") {
-        const w = this.widgets.find(w => w.name === "enable_crop");
+      if (name === "enable_pad_crop") {
+        const w = this.widgets.find(w => w.name === "enable_pad_crop");
         if (w && w.value !== value) {
           w.value = value;
         }
-      }
 
-      // sync properties → widgets (loop‑proof)
-      if (name === "enable_pad") {
-        const w = this.widgets.find(w => w.name === "enable_pad");
-        if (w && w.value !== value) {
-          w.value = value;
-        }
-      }
-
-      // Toggle crop widgets
-      if (name === "enable_crop") {
-        const cropProps = ["crop_left", "crop_right", "crop_top", "crop_bottom"];
-        for (const p of cropProps) {
-          const w = this.widgets.find(w => w.name === p);
-          if (w) w.hidden = !value;
-        }
-        app.graph.setDirtyCanvas(true, true);
-      }
-
-      // Toggle pad widgets
-      if (name === "enable_pad") {
-        const padProps = ["pad_left", "pad_right", "pad_top", "pad_bottom", "pad_color"];
-        for (const p of padProps) {
-          const w = this.widgets.find(w => w.name === p);
-          if (w) w.hidden = !value;
+        const props = ["left", "right", "top", "bottom", "pad_color"];
+        for (const p of props) {
+          const pw = this.widgets.find(w => w.name === p);
+          if (pw) pw.hidden = !value;
         }
         app.graph.setDirtyCanvas(true, true);
       }
@@ -723,9 +701,7 @@ app.registerExtension({
 
       function attachLivePreviewHandlers(node) {
         const watched = new Set([
-          "enable_crop", "crop_left", "crop_right", "crop_top", "crop_bottom",
-          "enable_pad", "pad_left", "pad_right", "pad_top", "pad_bottom",
-          "pad_color"
+          "enable_pad_crop", "left", "right", "top", "bottom", "pad_color"
         ]);
 
         for (const w of node.widgets) {
@@ -755,15 +731,9 @@ app.registerExtension({
 
       attachLivePreviewHandlers(node);
 
-      // Hide backend crop/pad widgets by default
-      const cropProps = ["crop_left", "crop_right", "crop_top", "crop_bottom"];
-      for (const p of cropProps) {
-        const w = node.widgets.find(w => w.name === p);
-        if (w) w.hidden = true;
-      }
-
-      const padProps = ["pad_left", "pad_right", "pad_top", "pad_bottom", "pad_color"];
-      for (const p of padProps) {
+      // Hide the signed pad/crop widgets until the toggle is enabled.
+      const padCropProps = ["left", "right", "top", "bottom", "pad_color"];
+      for (const p of padCropProps) {
         const w = node.widgets.find(w => w.name === p);
         if (w) w.hidden = true;
       }
@@ -775,42 +745,23 @@ app.registerExtension({
       // -------------------------------------------------------
       node.properties = node.properties || {};
 
-      node.properties.enable_crop = node.properties.enable_crop ?? false;
-      node.properties.enable_pad = node.properties.enable_pad ?? false;
+      node.properties.enable_pad_crop = node.properties.enable_pad_crop ?? false;
 
       // -------------------------------------------------------
       // ADD CALLBACKS FOR BACKEND-DEFINED TOGGLE WIDGETS
       // (loop-proof bidirectional sync)
       // -------------------------------------------------------
       node.widgets?.forEach(w => {
-        if (w.name === "enable_crop") {
+        if (w.name === "enable_pad_crop") {
           w.callback = function (value) {
 
             // widget → JS property (loop-proof)
-            if (node.properties.enable_crop !== value) {
-              node.properties.enable_crop = value;
+            if (node.properties.enable_pad_crop !== value) {
+              node.properties.enable_pad_crop = value;
             }
 
             // visibility logic
-            cropProps.forEach(p => {
-              const cw = node.widgets.find(w => w.name === p);
-              if (cw) cw.hidden = !value;
-            });
-
-            app.graph.setDirtyCanvas(true, true);
-          };
-        }
-
-        if (w.name === "enable_pad") {
-          w.callback = function (value) {
-
-            // widget → JS property (loop-proof)
-            if (node.properties.enable_pad !== value) {
-              node.properties.enable_pad = value;
-            }
-
-            // visibility logic
-            padProps.forEach(p => {
+            padCropProps.forEach(p => {
               const pw = node.widgets.find(w => w.name === p);
               if (pw) pw.hidden = !value;
             });
@@ -820,12 +771,9 @@ app.registerExtension({
         }
 
         if (w.type === "toggle") {
-          // console.log("[LIA] Found toggle widget:", w.name);
-
           if (w.callback) {
             const orig = w.callback;
             w.callback = function (v) {
-              console.log("[LIA] toggle fired on node id:", node.id);
               node._liaTriggerPreview();
               return orig.apply(this, arguments);
             };
@@ -964,11 +912,9 @@ app.registerExtension({
           return w ? Boolean(w.value) : false;
         };
 
-        const enableCrop = getBool("enable_crop");
-        const enablePad = getBool("enable_pad");
+        const enablePadCrop = getBool("enable_pad_crop");
 
-        if (!enableCrop && !enablePad) {
-          console.log("[PREVIEW] crop/pad disabled, leaving raw preview");
+        if (!enablePadCrop) {
           const canvas = document.createElement("canvas");
           canvas.width = img.width;
           canvas.height = img.height;
@@ -979,31 +925,33 @@ app.registerExtension({
           return;
         }
 
-        const cropLeft = enableCrop ? getNum("crop_left") : 0;
-        const cropRight = enableCrop ? getNum("crop_right") : 0;
-        const cropTop = enableCrop ? getNum("crop_top") : 0;
-        const cropBottom = enableCrop ? getNum("crop_bottom") : 0;
+        const left = getNum("left");
+        const right = getNum("right");
+        const top = getNum("top");
+        const bottom = getNum("bottom");
 
-        let cropW = img.width - cropLeft - cropRight;
-        let cropH = img.height - cropTop - cropBottom;
+        const cropLeft = Math.max(0, -left);
+        const cropRight = Math.max(0, -right);
+        const cropTop = Math.max(0, -top);
+        const cropBottom = Math.max(0, -bottom);
 
-        if (enableCrop && (cropW <= 0 || cropH <= 0)) {
-          console.warn("[PREVIEW] Invalid crop region", { cropLeft, cropRight, cropTop, cropBottom, imgW: img.width, imgH: img.height });
+        const padLeft = Math.max(0, left);
+        const padRight = Math.max(0, right);
+        const padTop = Math.max(0, top);
+        const padBottom = Math.max(0, bottom);
+
+        const cropW = img.width - cropLeft - cropRight;
+        const cropH = img.height - cropTop - cropBottom;
+
+        if (
+          (cropLeft || cropRight || cropTop || cropBottom) &&
+          (cropW <= 0 || cropH <= 0)
+        ) {
+          console.warn("[PREVIEW] Invalid crop region", {
+            left, right, top, bottom, imgW: img.width, imgH: img.height,
+          });
           return;
         }
-
-        if (!enableCrop) {
-          cropW = img.width;
-          cropH = img.height;
-        }
-
-        const padLeft = enablePad ? getNum("pad_left") : 0;
-        const padRight = enablePad ? getNum("pad_right") : 0;
-        const padTop = enablePad ? getNum("pad_top") : 0;
-        const padBottom = enablePad ? getNum("pad_bottom") : 0;
-
-        const padColorWidget = nodeRef.widgets.find(w => w.name === "pad_color");
-        const padColor = padColorWidget ? padColorWidget.value : "#808080";
 
         const outW = cropW + padLeft + padRight;
         const outH = cropH + padTop + padBottom;
@@ -1014,15 +962,16 @@ app.registerExtension({
 
         const ctx = canvas.getContext("2d");
 
-        if (enablePad) {
-          ctx.fillStyle = padColor;
+        if (padLeft || padRight || padTop || padBottom) {
+          const padColorWidget = nodeRef.widgets.find(w => w.name === "pad_color");
+          ctx.fillStyle = padColorWidget ? padColorWidget.value : "#808080";
           ctx.fillRect(0, 0, outW, outH);
         }
 
         ctx.drawImage(
           img,
-          enableCrop ? cropLeft : 0,
-          enableCrop ? cropTop : 0,
+          cropLeft,
+          cropTop,
           cropW,
           cropH,
           padLeft,

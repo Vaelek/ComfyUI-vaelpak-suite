@@ -26,6 +26,18 @@ def _input_path(*parts: str) -> str:
     return path
 
 
+def _parse_hex_color(value: str) -> Tuple[int, int, int]:
+    color = value.strip()
+    if color.startswith("#"):
+        color = color[1:]
+    if len(color) == 3:
+        color = "".join(c * 2 for c in color)
+    try:
+        return (int(color[0:2], 16), int(color[2:4], 16), int(color[4:6], 16))
+    except ValueError:
+        return (128, 128, 128)
+
+
 def list_level1_folders_and_root_files(base_path: str) -> Tuple[List[str], List[str]]:
     if not os.path.exists(base_path):
         return [], []
@@ -82,63 +94,45 @@ def list_files_in_folder(base_path: str, rel_folder: str) -> List[str]:
 def process_image(
     file_path: str,
     load_mask: bool = True,
-    enable_crop: bool = False,
-    crop_left: int = 0,
-    crop_right: int = 0,
-    crop_top: int = 0,
-    crop_bottom: int = 0,
-    enable_pad: bool = False,
-    pad_left: int = 0,
-    pad_right: int = 0,
-    pad_top: int = 0,
-    pad_bottom: int = 0,
+    enable_pad_crop: bool = False,
+    left: int = 0,
+    right: int = 0,
+    top: int = 0,
+    bottom: int = 0,
     pad_color: str = "#808080",
 ):
     with Image.open(file_path) as img:
         # Normalize orientation
         img = ImageOps.exif_transpose(img)
 
-        # -----------------------------
-        # CROP (PIL-level)
-        # -----------------------------
-        if enable_crop:
+        if enable_pad_crop:
             w, h = img.size
+            left = int(left)
+            right = int(right)
+            top = int(top)
+            bottom = int(bottom)
 
-            left = max(0, int(crop_left))
-            top = max(0, int(crop_top))
-            right = max(0, w - int(crop_right))
-            bottom = max(0, h - int(crop_bottom))
+            # Negative offsets crop, positive offsets pad. Crop first so the
+            # padding is always measured from the final cropped edge.
+            crop_box = (
+                max(0, -left),
+                max(0, -top),
+                w - max(0, -right),
+                h - max(0, -bottom),
+            )
+            if crop_box[2] > crop_box[0] and crop_box[3] > crop_box[1]:
+                img = img.crop(crop_box)
 
-            # Only crop if valid box
-            if right > left and bottom > top:
-                img = img.crop((left, top, right, bottom))
-
-        # -----------------------------
-        # PAD (PIL-level)
-        # -----------------------------
-        if enable_pad:
-            pl = max(0, int(pad_left))
-            pr = max(0, int(pad_right))
-            pt = max(0, int(pad_top))
-            pb = max(0, int(pad_bottom))
-
-            if pl or pr or pt or pb:
-                # Parse hex color
-                color = pad_color.strip()
-                if color.startswith("#"):
-                    color = color[1:]
-                if len(color) == 3:
-                    color = "".join([c * 2 for c in color])
-
-                try:
-                    r = int(color[0:2], 16)
-                    g = int(color[2:4], 16)
-                    b = int(color[4:6], 16)
-                    fill_color = (r, g, b)
-                except Exception:
-                    fill_color = (128, 128, 128)
-
-                img = ImageOps.expand(img, border=(pl, pt, pr, pb), fill=fill_color)
+            pad_left = max(0, left)
+            pad_right = max(0, right)
+            pad_top = max(0, top)
+            pad_bottom = max(0, bottom)
+            if pad_left or pad_right or pad_top or pad_bottom:
+                img = ImageOps.expand(
+                    img,
+                    border=(pad_left, pad_top, pad_right, pad_bottom),
+                    fill=_parse_hex_color(pad_color),
+                )
 
         # -----------------------------
         # MASK + RGB conversion
@@ -197,17 +191,11 @@ class LoadImageAdvanced:
                 "selected_path": ("STRING", {"default": "", "multiline": False}),
             },
             "optional": {
-                "enable_crop": ("BOOLEAN", {"default": False, "interactive": True}),
-                "crop_left": ("INT", {"default": 0, "min": 0}),
-                "crop_right": ("INT", {"default": 0, "min": 0}),
-                "crop_top": ("INT", {"default": 0, "min": 0}),
-                "crop_bottom": ("INT", {"default": 0, "min": 0}),
-
-                "enable_pad": ("BOOLEAN", {"default": False, "interactive": True}),
-                "pad_left": ("INT", {"default": 0, "min": 0}),
-                "pad_right": ("INT", {"default": 0, "min": 0}),
-                "pad_top": ("INT", {"default": 0, "min": 0}),
-                "pad_bottom": ("INT", {"default": 0, "min": 0}),
+                "enable_pad_crop": ("BOOLEAN", {"default": False, "interactive": True}),
+                "left": ("INT", {"default": 0, "min": -100000, "max": 100000}),
+                "right": ("INT", {"default": 0, "min": -100000, "max": 100000}),
+                "top": ("INT", {"default": 0, "min": -100000, "max": 100000}),
+                "bottom": ("INT", {"default": 0, "min": -100000, "max": 100000}),
                 "pad_color": ("STRING", {"default": "#808080", "multiline": False}),
             }
         }
@@ -221,16 +209,11 @@ class LoadImageAdvanced:
     def load(
         self,
         selected_path: str,
-        enable_crop: bool = False,
-        crop_left: int = 0,
-        crop_right: int = 0,
-        crop_top: int = 0,
-        crop_bottom: int = 0,
-        enable_pad: bool = False,
-        pad_left: int = 0,
-        pad_right: int = 0,
-        pad_top: int = 0,
-        pad_bottom: int = 0,
+        enable_pad_crop: bool = False,
+        left: int = 0,
+        right: int = 0,
+        top: int = 0,
+        bottom: int = 0,
         pad_color: str = "#808080",
     ):
         if not selected_path:
@@ -243,16 +226,11 @@ class LoadImageAdvanced:
         image, mask, w, h = process_image(
             full_path,
             load_mask=True,
-            enable_crop=enable_crop,
-            crop_left=crop_left,
-            crop_right=crop_right,
-            crop_top=crop_top,
-            crop_bottom=crop_bottom,
-            enable_pad=enable_pad,
-            pad_left=pad_left,
-            pad_right=pad_right,
-            pad_top=pad_top,
-            pad_bottom=pad_bottom,
+            enable_pad_crop=enable_pad_crop,
+            left=left,
+            right=right,
+            top=top,
+            bottom=bottom,
             pad_color=pad_color,
         )
         filename = os.path.basename(full_path)

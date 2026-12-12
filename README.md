@@ -37,7 +37,7 @@ Add a **Load Image (Advanced)** node from the **Vaelpak/image** category. It loa
 - Click the **Image** dropdown to browse root files, subfolders, and image files. Double-click a file to select it, or use the arrow buttons to cycle through the current folder.
 - **Upload** saves an image into the current folder. Right-click a folder or file to upload into that location.
 - Paste an image while the node is selected to save it under `Pasted/`.
-- **Crop** and **Pad** are off by default. Enable either one to show its controls and update the live preview.
+- **Crop/Pad** is off by default. Enable it to show the four edge controls: positive values pad that edge, negative values crop it. `pad_color` fills the padded area.
 - Outputs: `image`, `mask`, `filename`, `width`, and `height`.
 
 ## Install
